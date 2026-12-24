@@ -31,6 +31,11 @@ find_package(SQLite3 REQUIRED)
 
 add_subdirectory(src/core)
 
+option(MSS_BUILD_CPKTOOL "Build the standalone cpktool console utility" ON)
+if(MSS_BUILD_CPKTOOL)
+  add_subdirectory(tools/cpktool)
+endif()
+
 if(MSS_BUILD_CLI)
   add_subdirectory(src/cli)
 endif()

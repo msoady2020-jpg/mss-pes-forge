@@ -79,7 +79,37 @@ jobs:
         run: |
           cmake --build $env:BUILD_DIR --parallel
           if ($LASTEXITCODE -ne 0) { throw "build failed" }
+          # standalone CPK tool: built as its own target so its size shows up in the log
+          cmake --build $env:BUILD_DIR --target cpktool --parallel
+          if ($LASTEXITCODE -ne 0) { throw "cpktool build failed" }
+          $cpktool = Get-ChildItem -Recurse "$env:BUILD_DIR\tools\cpktool" -Filter cpktool.exe | Select-Object -First 1
+          if (-not $cpktool) { throw "cpktool.exe was not built" }
+          Write-Host "cpktool size: $($cpktool.Length) bytes ($([math]::Round($cpktool.Length/1KB,1)) KB)"
           Get-ChildItem -Recurse $env:BUILD_DIR -Include *.exe, *.dll | Select-Object FullName
+
+      - name: Stage cpktool with its zlib runtime
+        shell: pwsh
+        run: |
+          $cpktool = Get-ChildItem -Recurse "$env:BUILD_DIR\tools\cpktool" -Filter cpktool.exe | Select-Object -First 1
+          $cpkdist = "$env:BUILD_DIR\cpkdist"
+          New-Item -ItemType Directory -Force -Path $cpkdist | Out-Null
+          Copy-Item $cpktool.FullName $cpkdist -Force
+          # ship exactly the zlib DLL the exe imports, if it is a dynamic import at all
+          $zimps = & dumpbin /nologo /dependents $cpktool.FullName | Select-String -Pattern '^\s+(zlib\d*|libz\d*)\.dll\s*$' |
+                   ForEach-Object { $_.ToString().Trim() } | Sort-Object -Unique
+          if (-not $zimps) {
+            Write-Host "cpktool has no dynamic zlib import (static zlib)"
+          } else {
+            foreach ($z in $zimps) {
+              $src = "C:\vcpkg\installed\x64-windows\bin\$z"
+              if (Test-Path $src) { Copy-Item $src $cpkdist -Force; Write-Host "staged $z beside cpktool.exe" }
+              else { throw "cpktool imports $z but it is not in the vcpkg bin dir" }
+            }
+          }
+          Get-ChildItem $cpkdist | Select-Object Name, Length | Format-Table
+          "### cpktool" | Out-File -Append $env:GITHUB_STEP_SUMMARY
+          ("- cpktool.exe: {0} bytes" -f $cpktool.Length) | Out-File -Append $env:GITHUB_STEP_SUMMARY
+          ("- staged files: {0}" -f ((Get-ChildItem $cpkdist | ForEach-Object { "$($_.Name)=$($_.Length)" }) -join ', ')) | Out-File -Append $env:GITHUB_STEP_SUMMARY
 
       - name: Core tests
         shell: pwsh
@@ -229,6 +259,8 @@ jobs:
         shell: pwsh
         run: |
           Compress-Archive -Path "$env:BUILD_DIR\dist\*" -DestinationPath "mss-forge-windows-x64.zip" -Force
+          Compress-Archive -Path "$env:BUILD_DIR\cpkdist\*" -DestinationPath "cpktool-windows-x64.zip" -Force
+          Get-Item "cpktool-windows-x64.zip" | Select-Object Name, Length
           Get-Item mss-forge-windows-x64.zip | Select-Object Name, Length
 
       # Transport for the agent that owns the push: actions artifacts need a signed-in browser,
@@ -239,6 +271,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path artifacts | Out-Null
           Copy-Item mss-forge-windows-x64.zip artifacts/ -Force
+          Copy-Item cpktool-windows-x64.zip artifacts/ -Force
           if (Test-Path "$env:BUILD_DIR\shots") { Copy-Item "$env:BUILD_DIR\shots\*.png" artifacts/ -Force }
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -247,6 +280,13 @@ jobs:
           git add -f artifacts
           git commit -q -m "CI build $env:GITHUB_SHA"
           git push -f origin HEAD:refs/heads/ci-artifacts
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cpktool-windows-x64
+          path: cpktool-windows-x64.zip
+          if-no-files-found: error
+          retention-days: 30
 
       - uses: actions/upload-artifact@v4
         with:
