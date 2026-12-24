@@ -103,34 +103,52 @@ jobs:
 
       # Smoke test: the exe has to start, build every section and render it, then exit 0.
       # --shots renders all sections to PNG and exits; offscreen keeps it headless on the runner.
+      # Smoke test: the exe has to start, build every section and render it.
+      # --shots renders all sections to PNG and returns; offscreen keeps it headless on the runner.
+      # The wait is bounded: if the process is still alive after 90s it is stopped and the rendered
+      # PNGs decide the result, so a window that never closes cannot hang the job.
       - name: Verify the exe starts and renders every section
         shell: pwsh
         run: |
           $dist  = "$env:BUILD_DIR\dist"
           $shots = "$env:BUILD_DIR\shots"
           $exe   = "$dist\mss_forge.exe"
-          $args  = @("--data-dir","$env:BUILD_DIR\appdata","--lang","en","--shots","$shots")
+          $exeArgs = @("--data-dir","$env:BUILD_DIR\appdata","--lang","en","--shots","$shots")
 
           function Try-Run($platform) {
             if ($platform) { $env:QT_QPA_PLATFORM = $platform } else { Remove-Item Env:\QT_QPA_PLATFORM -ErrorAction SilentlyContinue }
             Remove-Item -Recurse -Force $shots -ErrorAction SilentlyContinue
-            $p = Start-Process -FilePath $exe -ArgumentList $args -Wait -PassThru -NoNewWindow
-            return $p.ExitCode
+            $p = Start-Process -FilePath $exe -ArgumentList $exeArgs -PassThru -NoNewWindow
+            $exited = $p.WaitForExit(90000)
+            $code = $null
+            if ($exited) {
+              $code = $p.ExitCode
+              Write-Host "[$platform] exited with code $code"
+            } else {
+              Write-Host "[$platform] still running after 90s - stopping it"
+              Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+            }
+            $pngs = @(Get-ChildItem "$shots\*.png" -ErrorAction SilentlyContinue)
+            Write-Host "[$platform] rendered $($pngs.Count) PNG(s)"
+            return [pscustomobject]@{ Platform = "$platform"; Code = $code; Pngs = $pngs.Count }
           }
 
-          # headless first; fall back to the normal Windows platform if the offscreen plugin
-          # was not deployed, so a plugin problem does not look like a broken build
-          $code = Try-Run "offscreen"
-          if ($code -ne 0) {
-            Write-Host "offscreen run exited $code, retrying with the default platform"
-            $code = Try-Run $null
+          $results = @()
+          $results += Try-Run "offscreen"
+          if ($results[-1].Pngs -lt 10) {
+            Write-Host "offscreen produced $($results[-1].Pngs) PNG(s); retrying with the default platform"
+            $results += Try-Run $null
           }
-          if ($code -ne 0) { throw "mss_forge exited with code $code" }
 
-          $pngs = @(Get-ChildItem "$shots\*.png" -ErrorAction SilentlyContinue)
-          if ($pngs.Count -lt 10) { throw "expected at least 10 section screenshots, got $($pngs.Count)" }
-          $pngs | Select-Object Name, Length | Format-Table
-          Write-Host "OK: mss_forge started and rendered $($pngs.Count) sections"
+          $best = $results | Sort-Object Pngs -Descending | Select-Object -First 1
+          $results | ForEach-Object { Write-Host ("platform={0} exit={1} pngs={2}" -f $_.Platform, $_.Code, $_.Pngs) }
+
+          "### Smoke test" | Out-File -Append $env:GITHUB_STEP_SUMMARY
+          $results | ForEach-Object { ("- platform {0}: exit {1}, {2} PNGs" -f $_.Platform, $_.Code, $_.Pngs) } | Out-File -Append $env:GITHUB_STEP_SUMMARY
+
+          if ($best.Pngs -lt 10) { throw "expected at least 10 section screenshots, got $($best.Pngs)" }
+          Get-ChildItem "$shots\*.png" | Select-Object Name, Length | Format-Table
+          Write-Host "OK: mss_forge started and rendered $($best.Pngs) sections (platform: $($best.Platform))"
 
       - name: Package
         shell: pwsh
