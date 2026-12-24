@@ -117,15 +117,29 @@ jobs:
           $exe = "$alone\mss_forge.exe"
           $deps = & dumpbin /nologo /dependents $exe | Select-String -Pattern '^\s+\S+\.dll\s*$' |
                   ForEach-Object { $_.ToString().Trim() } | Sort-Object -Unique
+
+          # The Universal CRT api-sets are part of Windows 10/11 itself, they are never files to ship.
+          $osProvided = '^(api-ms-win-.*|ucrtbase\.dll|ext-ms-.*)$'
+          # A clean Windows machine has no VC++ redistributable, so these must travel with the package.
+          $mustShip = @('vcruntime140.dll','vcruntime140_1.dll','msvcp140.dll')
+          $qtMustShip = @('Qt6Core.dll','Qt6Gui.dll','Qt6Widgets.dll','Qt6OpenGL.dll','Qt6OpenGLWidgets.dll','platforms\qwindows.dll','sqlite3.dll')
+
           $missing = @()
           foreach ($d in $deps) {
-            if (-not (Test-Path "C:\Windows\System32\$d") -and -not (Test-Path "$alone\$d")) { $missing += $d }
+            if ($d -match $osProvided) { continue }
+            if (Test-Path "$alone\$d") { continue }
+            if ($mustShip -contains $d) { $missing += "$d (VC runtime, must ship)"; continue }
+            if (-not (Test-Path "C:\Windows\System32\$d")) { $missing += $d }
           }
-          Write-Host "imports checked: $($deps.Count); missing from package: $($missing.Count)"
-          if ($missing.Count -gt 0) {
-            Write-Host "MISSING: $($missing -join ', ')"
-            $missing | Out-File -Append $env:GITHUB_STEP_SUMMARY
-            throw "package is not self-contained: $($missing -join ', ')"
+          $absent = @()
+          foreach ($d in ($mustShip + $qtMustShip)) { if (-not (Test-Path "$alone\$d")) { $absent += $d } }
+
+          Write-Host "imports checked: $($deps.Count); missing non-system DLLs: $($missing.Count); required-but-absent: $($absent.Count)"
+          if ($missing.Count -gt 0) { Write-Host "MISSING: $($missing -join ', ')" }
+          if ($absent.Count -gt 0)  { Write-Host "ABSENT: $($absent -join ', ')" }
+          if ($missing.Count -gt 0 -or $absent.Count -gt 0) {
+            "missing: $($missing -join ', ') | absent: $($absent -join ', ')" | Out-File -Append $env:GITHUB_STEP_SUMMARY
+            throw "package is not self-contained (missing: $($missing -join ', ')) (absent: $($absent -join ', '))"
           }
 
           # Launch the packaged copy with Qt and vcpkg removed from the environment.
@@ -142,7 +156,9 @@ jobs:
           Write-Host "standalone launch: exit=$code, pngs=$($pngs.Count), PATH was Windows-only"
 
           "### Self-contained check" | Out-File -Append $env:GITHUB_STEP_SUMMARY
-          ("- imports resolved from the package: {0} of {1} non-system DLLs, 0 missing" -f ($deps.Count - $missing.Count), $deps.Count) | Out-File -Append $env:GITHUB_STEP_SUMMARY
+          ("- imports: {0} total, 0 unshipped non-system DLLs (api-ms-win-crt-* treated as OS-provided)" -f $deps.Count) | Out-File -Append $env:GITHUB_STEP_SUMMARY
+          ("- VC runtime shipped: {0}" -f (($mustShip | ForEach-Object { "$_=$(Test-Path "$alone\$_")" }) -join ' ')) | Out-File -Append $env:GITHUB_STEP_SUMMARY
+          ("- Qt + deps shipped: {0}" -f (($qtMustShip | ForEach-Object { "$_=$(Test-Path "$alone\$_")" }) -join ' ')) | Out-File -Append $env:GITHUB_STEP_SUMMARY
           ("- launch with Windows-only PATH: exit {0}, {1} PNGs" -f $code, $pngs.Count) | Out-File -Append $env:GITHUB_STEP_SUMMARY
           ("- platforms/qwindows.dll present: {0}" -f (Test-Path "$alone\platforms\qwindows.dll")) | Out-File -Append $env:GITHUB_STEP_SUMMARY
 
