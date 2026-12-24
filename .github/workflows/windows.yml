@@ -33,8 +33,16 @@ jobs:
       - name: Install sqlite3 and zlib
         shell: pwsh
         run: |
-          & C:\vcpkg\vcpkg.exe install sqlite3:x64-windows zlib:x64-windows --clean-after-build
-          if ($LASTEXITCODE -ne 0) { throw "vcpkg install failed" }
+          $vcpkg = Join-Path $env:VCPKG_INSTALLATION_ROOT "vcpkg.exe"
+          Write-Host "vcpkg root: $env:VCPKG_INSTALLATION_ROOT"
+          & $vcpkg version
+          & $vcpkg install sqlite3:x64-windows zlib:x64-windows 2>&1 | Tee-Object -FilePath vcpkg-install.log
+          $code = $LASTEXITCODE
+          if ($code -ne 0) {
+            Write-Host "---- last 40 lines of vcpkg output ----"
+            Get-Content vcpkg-install.log -Tail 40
+            throw "vcpkg install failed (exit $code)"
+          }
 
       - name: Install Qt ${{ env.QT_VERSION }}
         uses: jurplel/install-qt-action@v4
