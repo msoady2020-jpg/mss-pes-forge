@@ -9,6 +9,11 @@ on:
     branches: [ main, master ]
   pull_request:
   workflow_dispatch:
+    inputs:
+      publish_branch:
+        description: "Also push the build to the ci-artifacts branch (agent transport)"
+        type: boolean
+        default: false
 
 jobs:
   build:
