@@ -36,11 +36,17 @@ jobs:
           $vcpkg = Join-Path $env:VCPKG_INSTALLATION_ROOT "vcpkg.exe"
           Write-Host "vcpkg root: $env:VCPKG_INSTALLATION_ROOT"
           & $vcpkg version
-          & $vcpkg install sqlite3:x64-windows zlib:x64-windows 2>&1 | Tee-Object -FilePath vcpkg-install.log
+          # Classic mode: run outside the repo, otherwise vcpkg.json puts vcpkg in manifest mode
+          # and it refuses per-package arguments (that is what printed the usage text before).
+          Push-Location $env:RUNNER_TEMP
+          & $vcpkg install sqlite3:x64-windows zlib:x64-windows 2>&1 | Tee-Object -FilePath "$env:RUNNER_TEMP\vcpkg-install.log"
           $code = $LASTEXITCODE
+          Pop-Location
           if ($code -ne 0) {
-            Write-Host "---- last 40 lines of vcpkg output ----"
-            Get-Content vcpkg-install.log -Tail 40
+            "### vcpkg install failed (exit $code)" | Out-File -Append $env:GITHUB_STEP_SUMMARY
+            "``````" | Out-File -Append $env:GITHUB_STEP_SUMMARY
+            Get-Content "$env:RUNNER_TEMP\vcpkg-install.log" -Head 40 | Out-File -Append $env:GITHUB_STEP_SUMMARY
+            "``````" | Out-File -Append $env:GITHUB_STEP_SUMMARY
             throw "vcpkg install failed (exit $code)"
           }
 
