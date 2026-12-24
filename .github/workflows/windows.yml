@@ -285,7 +285,7 @@ jobs:
       # Transport for the agent that owns the push: actions artifacts need a signed-in browser,
       # so the same files also land on a ci-artifacts branch that can be fetched over SSH.
       - name: Publish the build to the ci-artifacts branch
-        if: github.event_name == 'push'
+        if: github.event_name == 'workflow_dispatch' && inputs.publish_branch
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path artifacts | Out-Null
