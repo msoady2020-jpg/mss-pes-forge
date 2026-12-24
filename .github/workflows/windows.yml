@@ -103,6 +103,54 @@ jobs:
           Copy-Item "C:\vcpkg\installed\x64-windows\bin\*.dll" $dist -Force -ErrorAction SilentlyContinue
           Get-ChildItem $dist | Select-Object Name, Length | Format-Table
 
+      # Proves the package runs on a machine with no Qt SDK and no vcpkg: the copy is launched with
+      # PATH reduced to Windows itself, and every DLL the exe imports that is not a system DLL must
+      # exist inside the package.
+      - name: Verify the package is self-contained
+        shell: pwsh
+        run: |
+          $dist = "$env:BUILD_DIR\dist"
+          $alone = "$env:BUILD_DIR\standalone"
+          Remove-Item -Recurse -Force $alone -ErrorAction SilentlyContinue
+          Copy-Item $dist $alone -Recurse
+
+          $exe = "$alone\mss_forge.exe"
+          $deps = & dumpbin /nologo /dependents $exe | Select-String -Pattern '^\s+\S+\.dll\s*$' |
+                  ForEach-Object { $_.ToString().Trim() } | Sort-Object -Unique
+          $missing = @()
+          foreach ($d in $deps) {
+            if (-not (Test-Path "C:\Windows\System32\$d") -and -not (Test-Path "$alone\$d")) { $missing += $d }
+          }
+          Write-Host "imports checked: $($deps.Count); missing from package: $($missing.Count)"
+          if ($missing.Count -gt 0) {
+            Write-Host "MISSING: $($missing -join ', ')"
+            $missing | Out-File -Append $env:GITHUB_STEP_SUMMARY
+            throw "package is not self-contained: $($missing -join ', ')"
+          }
+
+          # Launch the packaged copy with Qt and vcpkg removed from the environment.
+          $oldPath = $env:PATH
+          $env:PATH = "C:\Windows\system32;C:\Windows"
+          $env:QT_QPA_PLATFORM = "offscreen"
+          $shots2 = "$env:BUILD_DIR\shots-standalone"
+          Remove-Item -Recurse -Force $shots2 -ErrorAction SilentlyContinue
+          $p = Start-Process -FilePath $exe -ArgumentList @("--data-dir","$env:BUILD_DIR\appdata2","--lang","en","--shots","$shots2") -PassThru -NoNewWindow
+          $exited = $p.WaitForExit(90000)
+          $code = if ($exited) { $p.ExitCode } else { Stop-Process -Id $p.Id -Force; "killed-after-90s" }
+          $env:PATH = $oldPath
+          $pngs = @(Get-ChildItem "$shots2\*.png" -ErrorAction SilentlyContinue)
+          Write-Host "standalone launch: exit=$code, pngs=$($pngs.Count), PATH was Windows-only"
+
+          "### Self-contained check" | Out-File -Append $env:GITHUB_STEP_SUMMARY
+          ("- imports resolved from the package: {0} of {1} non-system DLLs, 0 missing" -f ($deps.Count - $missing.Count), $deps.Count) | Out-File -Append $env:GITHUB_STEP_SUMMARY
+          ("- launch with Windows-only PATH: exit {0}, {1} PNGs" -f $code, $pngs.Count) | Out-File -Append $env:GITHUB_STEP_SUMMARY
+          ("- platforms/qwindows.dll present: {0}" -f (Test-Path "$alone\platforms\qwindows.dll")) | Out-File -Append $env:GITHUB_STEP_SUMMARY
+
+          Get-ChildItem $alone -Recurse -File | ForEach-Object { $_.FullName.Replace("$alone\", "") } | Sort-Object |
+            Out-File -Append $env:GITHUB_STEP_SUMMARY
+
+          if ($pngs.Count -lt 10) { throw "packaged copy rendered $($pngs.Count) PNGs with a Windows-only PATH" }
+
       # Smoke test: the exe has to start, build every section and render it, then exit 0.
       # --shots renders all sections to PNG and exits; offscreen keeps it headless on the runner.
       # Smoke test: the exe has to start, build every section and render it.
