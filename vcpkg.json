@@ -1,0 +1,29 @@
+{
+  "name": "mss-pes-forge",
+  "version": "0.1.0",
+  "description": "MSS PES FORGE \u2014 PES 2017 face/kit/team/patch studio (Windows desktop)",
+  "dependencies": [
+    "sqlite3",
+    "zlib",
+    {
+      "name": "qt",
+      "features": [
+        "widgets",
+        "opengl"
+      ]
+    },
+    {
+      "name": "opencv",
+      "default-features": false,
+      "features": [
+        "world"
+      ]
+    }
+  ],
+  "overrides": [
+    {
+      "name": "qt",
+      "version": "6.7.2"
+    }
+  ]
+}
