@@ -95,8 +95,17 @@ jobs:
           $exe = Get-ChildItem -Recurse "$env:BUILD_DIR\src\ui" -Filter mss_forge.exe | Select-Object -First 1
           if (-not $exe) { throw "mss_forge.exe not found under $env:BUILD_DIR\src\ui" }
           Copy-Item $exe.FullName $dist
-          windeployqt --release --no-translations --dir $dist "$dist\mss_forge.exe"
+          windeployqt --release --compiler-runtime --no-translations --dir $dist "$dist\mss_forge.exe"
           if ($LASTEXITCODE -ne 0) { throw "windeployqt failed" }
+          # windeployqt does not always bring the VC++ runtime, and a clean Windows machine has no
+          # redistributable installed. Copy the CRT straight out of the MSVC redist directory.
+          if ($env:VCToolsRedistDir) {
+            $crt = Get-ChildItem "$env:VCToolsRedistDir\x64" -Directory -Filter "Microsoft.VC*.CRT" -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($crt) {
+              Copy-Item "$($crt.FullName)\*.dll" $dist -Force
+              Write-Host "VC runtime from $($crt.FullName)"
+            } else { Write-Warning "no Microsoft.VC*.CRT folder under $env:VCToolsRedistDir\x64" }
+          } else { Write-Warning "VCToolsRedistDir is not set" }
           # windeployqt only handles Qt. The vcpkg runtime (sqlite3.dll, libz.dll) has to sit next
           # to the exe too, otherwise it exits 0xC0000135 (STATUS_DLL_NOT_FOUND) before Qt starts.
           Copy-Item "$env:BUILD_DIR\src\ui\*.dll" $dist -Force -ErrorAction SilentlyContinue
