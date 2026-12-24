@@ -15,7 +15,7 @@ endif()
 # tests) byte-exact; /permissive- catches the same errors GCC/clang do.
 if(MSVC)
   add_compile_options(/utf-8 /permissive- /EHsc)
-  add_compile_definitions(_CRT_SECURE_NO_WARNINGS NOMINMAX WIN32_LEAN_AND_MEAN)
+  add_compile_definitions(_CRT_SECURE_NO_WARNINGS NOMINMAX WIN32_LEAN_AND_MEAN _USE_MATH_DEFINES)
 endif()
 
 option(MSS_BUILD_CORE   "Build mss_core library"        ON)
